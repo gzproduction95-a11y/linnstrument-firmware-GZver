@@ -126,7 +126,7 @@ boolean potentialSlideTransferCandidate(byte col) {
   else {
     if (sensorSplit != getSplitOf(col)) return false;
     if (!isLowRow() &&                                                   // don't perform slide transfers
-        (!Split[sensorSplit].sendX ||                                    // if pitch slides are disabled
+        (!effectiveSendX(sensorSplit) ||                                 // if pitch slides are disabled
          !isFocusedCell(col, sensorRow) ||                               // if this is not a focused cell
          countTouchesForMidiChannel(sensorSplit, col, sensorRow) > 1)) { // when there are several touches for the same MIDI channel
       return false;
@@ -511,8 +511,15 @@ boolean handleNewTouch() {
       case displayNormal:                                            // it's normal performance mode
       case displayVolume:                                            // it's a volume change
 
+        // Scalar Layout owns cross-cell transitions while it is active. The
+        // stock horizontal pitch-slide transfer remains untouched otherwise.
+        if (displayMode == displayNormal &&
+            Device.scalarLayoutEnabled &&
+            handleScalarLayoutNewTouchTransfer()) {
+          // handled by the Scalar Layout transfer state machine
+        }
         // check if the new touch could be an ongoing slide to the right
-        if (potentialSlideTransferCandidate(sensorCol-1)) {
+        else if (potentialSlideTransferCandidate(sensorCol-1)) {
           handleSlideTransferCandidate(sensorCol-1);
         }
         // check if the new touch could be an ongoing slide to the left
@@ -552,6 +559,13 @@ short cellTransposedNote(byte split) {
 }
 
 short transposedNote(byte split, byte col, byte row) {
+  if (isHarpejjiLayoutActive()) {
+    return getHarpejjiLayoutNoteNumber(split, col, row);
+  }
+  if (Device.scalarLayoutEnabled && displayMode == displayNormal) {
+    return getScalarLayoutNoteNumber(split, col, row) +
+           Split[split].transposePitch + Split[split].transposeOctave;
+  }
   return getNoteNumber(split, col, row) + Split[split].transposePitch + Split[split].transposeOctave;
 }
 
@@ -869,7 +883,7 @@ boolean handleXYZupdate() {
       displayMode == displayVolume ||
       Split[sensorSplit].ccFaders ||
       Split[Global.currentPerSplit].sequencer ||
-      isStrummingSplit(sensorSplit)) {
+      isStrummingSplit(sensorSplit) || isDynamicVoicingSplit(sensorSplit)) {
     handleNotes = false;
   }
 
@@ -895,6 +909,12 @@ boolean handleXYZupdate() {
       lowRowStart();
     }
     // Split strum only triggers notes in the other split
+    else if (isDynamicVoicingSplit(sensorSplit)) {
+      dynamicStrumCaptureVoicing(sensorSplit);
+    }
+    else if (isDynamicStrumSplit(sensorSplit)) {
+      dynamicStrumTrigger(sensorSplit, false);
+    }
     else if (isStrummingSplit(sensorSplit)) {
       handleSplitStrum();
     }
@@ -1018,7 +1038,17 @@ boolean handleXYZupdate() {
       
       // if X-axis movements are enabled and it's a candidate for
       // X/Y expression based on the MIDI mode and the currently held down cells
-      if (valueX != INVALID_DATA &&
+      if (isHarpejjiLayoutActive() &&
+          (valueX != INVALID_DATA || valueY != INVALID_DATA) &&
+          isXExpressiveCell() && !isLowRowBendActive(sensorSplit)) {
+        int pitch = effectiveSendX(sensorSplit) && valueX != INVALID_DATA ? valueX : 0;
+        if (valueY != INVALID_DATA) {
+          pitch = harpejjiCombinedBend(pitch, harpejjiYBendUnits(valueY));
+        }
+        preSendPitchBend(sensorSplit, pitch, sensorCell->channel);
+      }
+
+      if (!isHarpejjiLayoutActive() && valueX != INVALID_DATA &&
           Split[sensorSplit].sendX && isXExpressiveCell() && !isLowRowBendActive(sensorSplit)) {
 
         int pitch = valueX;
@@ -1085,7 +1115,7 @@ boolean handleXYZupdate() {
 
       // if Y-axis movements are enabled and it's a candidate for
       // X/Y expression based on the MIDI mode and the currently held down cells
-      if (valueY != INVALID_DATA &&
+      if (!isHarpejjiLayoutActive() && valueY != INVALID_DATA &&
           Split[sensorSplit].sendY && isYExpressiveCell()) {
         preSendTimbre(sensorSplit, valueY, sensorCell->note, sensorCell->channel);
       }
@@ -1103,6 +1133,11 @@ boolean handleXYZupdate() {
         // release all the latched notes after the new note on message
         if (isSwitchLegatoPressed(sensorSplit) && !hasOtherTouchInSplit(sensorSplit)) {
           noteTouchMapping[sensorSplit].releaseLatched();
+        }
+
+        // Queue the MIDI event before refreshing the Scalar visual overlay.
+        if (Device.scalarLayoutEnabled && displayMode == displayNormal) {
+          refreshScalarLayoutPlayedLeds();
         }
       }
 
@@ -1156,7 +1191,7 @@ void handleStrummedOpenRow(byte split, byte velocity) {
   // use the velocity of the strum touch
   virtualCell().velocity = velocity;
 
-  if (Split[split].sendX && !isLowRowBendActive(split)) {
+  if (effectiveSendX(split) && !isLowRowBendActive(split)) {
     resetLastMidiPitchBend(virtualCell().channel);
     preSendPitchBend(split, 0, virtualCell().channel);
   }
@@ -1254,11 +1289,11 @@ void handleStrummedRowChange(boolean newFretting, byte velocity) {
 }
 
 boolean isStrummedSplit(byte split) {
-  return Global.splitActive && Split[otherSplit(split)].strum;
+  return Global.splitActive && (Split[otherSplit(split)].strum || isDynamicStrumSplit(otherSplit(split)));
 }
 
 boolean isStrummingSplit(byte split) {
-  return Global.splitActive && Split[split].strum;
+  return Global.splitActive && (Split[split].strum || isDynamicStrumSplit(split));
 }
 
 void prepareNewNote(signed char notenum) {
@@ -1274,13 +1309,13 @@ void prepareNewNote(signed char notenum) {
 
   // reset the pitch bend and pressure right before sending the note on
   if (!userFirmwareActive) {
-    if (Split[sensorSplit].sendX && isXExpressiveCell() && !isLowRowBendActive(sensorSplit)) {
+    if ((effectiveSendX(sensorSplit) || isHarpejjiLayoutActive()) && isXExpressiveCell() && !isLowRowBendActive(sensorSplit)) {
       resetLastMidiPitchBend(sensorCell->channel);
     }
     if (Split[sensorSplit].sendZ && isZExpressiveCell()) {
       preResetLastLoudness(sensorSplit, sensorCell->note, sensorCell->channel);
     }
-    if (Split[sensorSplit].sendY && isYExpressiveCell()) {
+    if (!isHarpejjiLayoutActive() && Split[sensorSplit].sendY && isYExpressiveCell()) {
       preResetLastTimbre(sensorSplit, sensorCell->note, sensorCell->channel);
     }
   }
@@ -1309,7 +1344,7 @@ void sendNewNote() {
   if (!isArpeggiatorEnabled(sensorSplit)) {
     // if we've switched from pitch X enabled to pitch X disabled and the last
     // pitch bend value was not neutral, reset it first to prevent skewed pitches
-    if (!Split[sensorSplit].sendX && hasPreviousPitchBendValue(sensorCell->channel)) {
+    if (!Split[sensorSplit].sendX && !isHarpejjiLayoutActive() && hasPreviousPitchBendValue(sensorCell->channel)) {
       preSendPitchBend(sensorSplit, 0, sensorCell->channel);
     }
 
@@ -1558,7 +1593,7 @@ short handleYExpression() {
   sensorCell->refreshY();
 
   short preferredTimbre = INVALID_DATA;
-  if (Split[sensorSplit].relativeY) {
+  if (Split[sensorSplit].relativeY && !isHarpejjiLayoutActive()) {
     preferredTimbre = constrain(Split[sensorSplit].initialRelativeY + (sensorCell->currentCalibratedY - sensorCell->initialY), 0, 127);
   }
   else {
@@ -1751,7 +1786,7 @@ void handleTouchRelease() {
   // remember whether this cell was ignored
   boolean wasIgnored = (sensorCell->touched == ignoredCell);
 
-  // mark this cell as no longer touched
+  // Mark the cell as released before updating Dynamic sustain counts.
   cellTouched(untouchedCell);
 
   if (wasIgnored ||
@@ -1775,6 +1810,13 @@ void handleTouchRelease() {
   // Some of the displayModes handle Release events
   if (handleNonPlayingRelease()) {
     performContinuousTasks();
+  }
+  // Dynamic Strum uses shared sustain/retrigger state instead of ordinary key release.
+  else if (sensorCol > 0 && !userFirmwareActive && !controlModeActive &&
+           (isDynamicStrumSplit(sensorSplit) || isDynamicVoicingSplit(sensorSplit))) {
+    dynamicStrumRelease(sensorSplit);
+    postTouchRelease();
+    return;
   }
   // check if calibration is active and its cell release logic needs to be executed
   else if (handleCalibrationRelease()) {
@@ -1891,6 +1933,10 @@ void handleTouchRelease() {
 
     // Reset all this cell's musical data
     sensorCell->clearMusicalData();
+
+    if (Device.scalarLayoutEnabled && displayMode == displayNormal) {
+      refreshScalarLayoutPlayedLeds();
+    }
   }
 
   postTouchRelease();
@@ -2128,6 +2174,10 @@ boolean scaleRowsPositionOfNote(ScaleRows& scale, int note, int& position) {
 // a move along the row, measured in cells, becomes the semitones between the scale notes it crosses,
 // part of the way to the next cell is the same part of the way to its note
 short scaleRowsPitchX(short valueX) {
+  if (isHarpejjiLayoutActive() ||
+      (Device.scalarLayoutEnabled && displayMode == displayNormal)) {
+    return valueX;
+  }
   ScaleRows scale;
   if (!scaleRowsOf(sensorSplit, scale)) {
     return valueX;

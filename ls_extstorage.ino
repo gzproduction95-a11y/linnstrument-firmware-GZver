@@ -921,8 +921,35 @@ struct ConfigurationV15 {
 /**************************************** Configuration V16 ****************************************
 This is used by firmware v2.3.0, v2.3.1, v2.3.2, v2.3.3
 **************************************************************************************************/
+struct DeviceSettingsV13 {
+  byte version;                                   // the version of the configuration format
+  boolean serialMode;                             // 0 = normal MIDI I/O, 1 = Arduino serial mode for OS update and serial monitor
+  CalibrationX calRows[MAXCOLS+1][4];             // store four rows of calibration data
+  CalibrationY calCols[9][MAXROWS];               // store nine columns of calibration data
+  uint32_t calCrc;                                // the CRC check value of the calibration data to see if it's still valid
+  boolean calCrcCalculated;                       // indicates whether the CRC of the calibration was calculated, previous firmware versions didn't
+  boolean calibrated;                             // indicates whether the calibration data actually resulted from a calibration operation
+  boolean calibrationHealed;                      // indicates whether the calibration data was healed
+  unsigned short minUSBMIDIInterval;              // the minimum delay between MIDI bytes when sent over USB
+  byte sensorSensitivityZ;                        // the scaling factor of the raw value of Z in percentage
+  unsigned short sensorLoZ;                       // the lowest acceptable raw Z value to start a touch
+  unsigned short sensorFeatherZ;                  // the lowest acceptable raw Z value to continue a touch
+  unsigned short sensorRangeZ;                    // the maximum raw value of Z
+  boolean sleepAnimationActive;                   // store whether an animation was active last
+  boolean sleepActive;                            // store whether LinnStrument should go to sleep automatically
+  byte sleepDelay;                                // the number of minutes it takes for sleep to kick in
+  byte sleepAnimationType;                        // the animation type to use during sleep, see SleepAnimationType
+  char audienceMessages[16][31];                  // the 16 audience messages that will scroll across the surface
+  boolean operatingLowPower;                      // whether low power mode is active or not
+  boolean otherHanded;                            // whether change the handedness of the splits
+  byte splitHandedness;                           // see SplitHandednessType
+  boolean midiThrough;                            // false if incoming MIDI should be isolated, true if it should be passed through to the outgoing MIDI port
+  short lastLoadedPreset;                         // the last settings preset that was loaded
+  short lastLoadedProject;                        // the last sequencer project that was loaded
+  byte customLeds[LED_PATTERNS][LED_LAYER_SIZE];  // the custom LEDs that persist across power cycle
+};
 struct ConfigurationV16 {
-  DeviceSettings device;
+  DeviceSettingsV13 device;
   PresetSettingsV11 settings;
   PresetSettingsV11 preset[NUMPRESETS];
   SequencerProject project;
@@ -978,7 +1005,7 @@ struct SplitSettingsV8 {
   signed char transposeLights;            // transpose lights on display. Range is -12 to +12
   boolean ccFaders;                       // true to activated 8 CC faders for this split, false for regular music performance
   boolean arpeggiator;                    // true when the arpeggiator is on, false if notes should be played directly
-  boolean strum;                          // true when this split strums the touches of the other split
+  byte strum;                             // stock boolean byte, or 0/1/2 in older GZ firmware
   boolean mpe;                            // true when MPE is active for this split
   boolean sequencer;                      // true when the sequencer of this split is displayed
   SequencerView sequencerView;            // see SequencerView
@@ -988,16 +1015,67 @@ struct PresetSettingsV12 {
   SplitSettingsV8 split[NUMSPLITS];
 };
 struct ConfigurationV17 {
+  DeviceSettingsV13 device;
+  PresetSettingsV12 settings;
+  PresetSettingsV12 preset[NUMPRESETS];
+  SequencerProject project;
+};
+
+// Official 2.4.0 and GZ x6 both used version 18, with distinct payload sizes.
+struct ConfigurationV18 {
+  DeviceSettingsV13 device;
+  PresetSettings settings;
+  PresetSettings preset[NUMPRESETS];
+  SequencerProject project;
+};
+struct DeviceSettingsV18GZ {
+  byte version;                                   // the version of the configuration format
+  boolean serialMode;                             // 0 = normal MIDI I/O, 1 = Arduino serial mode for OS update and serial monitor
+  CalibrationX calRows[MAXCOLS+1][4];             // store four rows of calibration data
+  CalibrationY calCols[9][MAXROWS];               // store nine columns of calibration data
+  uint32_t calCrc;                                // the CRC check value of the calibration data to see if it's still valid
+  boolean calCrcCalculated;                       // indicates whether the CRC of the calibration was calculated, previous firmware versions didn't
+  boolean calibrated;                             // indicates whether the calibration data actually resulted from a calibration operation
+  boolean calibrationHealed;                      // indicates whether the calibration data was healed
+  unsigned short minUSBMIDIInterval;              // the minimum delay between MIDI bytes when sent over USB
+  byte sensorSensitivityZ;                        // the scaling factor of the raw value of Z in percentage
+  unsigned short sensorLoZ;                       // the lowest acceptable raw Z value to start a touch
+  unsigned short sensorFeatherZ;                  // the lowest acceptable raw Z value to continue a touch
+  unsigned short sensorRangeZ;                    // the maximum raw value of Z
+  boolean sleepAnimationActive;                   // store whether an animation was active last
+  boolean sleepActive;                            // store whether LinnStrument should go to sleep automatically
+  byte sleepDelay;                                // the number of minutes it takes for sleep to kick in
+  byte sleepAnimationType;                        // the animation type to use during sleep, see SleepAnimationType
+  char audienceMessages[16][31];                  // the 16 audience messages that will scroll across the surface
+  boolean operatingLowPower;                      // whether low power mode is active or not
+  boolean otherHanded;                            // whether change the handedness of the splits
+  byte splitHandedness;                           // see SplitHandednessType
+  boolean midiThrough;                            // false if incoming MIDI should be isolated, true if it should be passed through to the outgoing MIDI port
+  short lastLoadedPreset;                         // the last settings preset that was loaded
+  short lastLoadedProject;                        // the last sequencer project that was loaded
+  byte customLeds[LED_PATTERNS][LED_LAYER_SIZE];  // the custom LEDs that persist across power cycle
+  boolean scalarLayoutEnabled;
+};
+struct ConfigurationV18GZ {
+  DeviceSettingsV18GZ device;
+  PresetSettingsV12 settings;
+  PresetSettingsV12 preset[NUMPRESETS];
+  SequencerProject project;
+};
+struct ConfigurationV19GZ {
   DeviceSettings device;
   PresetSettingsV12 settings;
   PresetSettingsV12 preset[NUMPRESETS];
   SequencerProject project;
 };
+static_assert(sizeof(ConfigurationV18) != sizeof(ConfigurationV18GZ),
+              "Official and GZ v18 must have distinguishable payload sizes");
 /*************************************************************************************************/
 
 boolean upgradeConfigurationSettings(int32_t confSize, byte* buff2) {
   boolean result = false;
 
+  if (!buff2 || confSize < 1) return false;
   byte settingsVersion = buff2[0];
 
   // if the stored version is newer than what this firmware supports, resort to default settings
@@ -1111,8 +1189,20 @@ boolean upgradeConfigurationSettings(int32_t confSize, byte* buff2) {
           copyConfigurationFunction = &copyConfigurationV17;
         }
         break;
-      // this is the v18 of the configuration configuration, apply it if the size is right
       case 18:
+        if (confSize == sizeof(ConfigurationV18)) {
+          copyConfigurationFunction = &copyConfigurationV18;
+        }
+        else if (confSize == sizeof(ConfigurationV18GZ)) {
+          copyConfigurationFunction = &copyConfigurationV18GZ;
+        }
+        break;
+      case 19:
+        if (confSize == sizeof(ConfigurationV19GZ)) {
+          copyConfigurationFunction = &copyConfigurationV19GZ;
+        }
+        break;
+      case 20:
         if (confSize == sizeof(Configuration)) {
           memcpy(&config, buff2, confSize);
           result = true;
@@ -1132,6 +1222,8 @@ boolean upgradeConfigurationSettings(int32_t confSize, byte* buff2) {
       }
 
       byte currentVersion = Device.version;
+      Device.scalarLayoutEnabled = false;
+      Device.harpejjiLayoutEnabled = false;
       copyConfigurationFunction(&config, sourceConfig);
       Device.version = currentVersion;
       
@@ -2395,7 +2487,7 @@ void copyConfigurationV16(void* target, void* source) {
   Configuration* t = (Configuration*)target;
   ConfigurationV16* s = (ConfigurationV16*)source;
 
-  memcpy(&t->device, &s->device, sizeof(DeviceSettings));
+  memcpy(&t->device, &s->device, offsetof(DeviceSettings, scalarLayoutEnabled));
 
   copyPresetSettingsV11(&t->settings, &s->settings);
   for (byte p = 0; p < 6; ++p) {
@@ -2487,7 +2579,7 @@ void copyConfigurationV17(void* target, void* source) {
   Configuration* t = (Configuration*)target;
   ConfigurationV17* s = (ConfigurationV17*)source;
 
-  memcpy(&t->device, &s->device, sizeof(DeviceSettings));
+  memcpy(&t->device, &s->device, offsetof(DeviceSettings, scalarLayoutEnabled));
 
   copyPresetSettingsV12(&t->settings, &s->settings);
   for (byte p = 0; p < NUMPRESETS; ++p) {
@@ -2495,4 +2587,36 @@ void copyConfigurationV17(void* target, void* source) {
   }
 
   memcpy(&t->project, &s->project, sizeof(SequencerProject));
+}
+
+void copyConfigurationV18(void* target, void* source) {
+  Configuration* t = (Configuration*)target;
+  ConfigurationV18* s = (ConfigurationV18*)source;
+  memcpy(&t->device, &s->device, offsetof(DeviceSettings, scalarLayoutEnabled));
+  t->settings = s->settings;
+  memcpy(t->preset, s->preset, sizeof(t->preset));
+  t->project = s->project;
+}
+
+void copyConfigurationV18GZ(void* target, void* source) {
+  Configuration* t = (Configuration*)target;
+  ConfigurationV18GZ* s = (ConfigurationV18GZ*)source;
+  memcpy(&t->device, &s->device, offsetof(DeviceSettings, scalarLayoutEnabled));
+  t->device.scalarLayoutEnabled = s->device.scalarLayoutEnabled;
+  copyPresetSettingsV12(&t->settings, &s->settings);
+  for (byte p = 0; p < NUMPRESETS; ++p) {
+    copyPresetSettingsV12(&t->preset[p], &s->preset[p]);
+  }
+  t->project = s->project;
+}
+
+void copyConfigurationV19GZ(void* target, void* source) {
+  Configuration* t = (Configuration*)target;
+  ConfigurationV19GZ* s = (ConfigurationV19GZ*)source;
+  t->device = s->device;
+  copyPresetSettingsV12(&t->settings, &s->settings);
+  for (byte p = 0; p < NUMPRESETS; ++p) {
+    copyPresetSettingsV12(&t->preset[p], &s->preset[p]);
+  }
+  t->project = s->project;
 }

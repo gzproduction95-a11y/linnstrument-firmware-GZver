@@ -149,7 +149,7 @@ static void plantDevice(D& d, byte version) {
 }
 
 static void checkDevice() {
-  CHECK_EQ(Device.version, 18);
+  CHECK_EQ(Device.version, 20);
   CHECK(Device.calibrated);
   CHECK_EQ(Device.sensorRangeZ, 700);
 }
@@ -326,7 +326,7 @@ TEST(upgrade_refuses_a_newer_version) {
   linn::reset();
   plantLiveSettings();
   Configuration newer = config;
-  newer.device.version = 19;
+  newer.device.version = 21;
   CHECK(!upgradeConfigurationSettings(sizeof(Configuration), (byte*)&newer));
   CHECK_EQ(Global.removedNotes[0], 0x0f0);
   CHECK_EQ(config.preset[5].global.removedNotes[0], 0x00f);
@@ -344,5 +344,5 @@ TEST(upgrade_refuses_a_size_that_does_not_match_the_version) {
   CHECK_EQ(Global.rowOffset, 3);
   CHECK_EQ(Global.removedNotes[0], 0x0f0);
   CHECK_EQ(config.preset[5].global.removedNotes[0], 0x00f);
-  CHECK_EQ(Device.version, 18);
+  CHECK_EQ(Device.version, 20);
 }

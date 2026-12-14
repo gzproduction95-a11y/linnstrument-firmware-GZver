@@ -17,7 +17,7 @@ limitations under the License.
 
 TEST(settings_defaults) {
   linn::reset();
-  CHECK_EQ(Device.version, 18);
+  CHECK_EQ(Device.version, 20);
   CHECK(!Device.serialMode);
   CHECK(!Device.calibrated);
 }

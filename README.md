@@ -1,80 +1,41 @@
-LinnStrument
-============
+# linnstrument-firmware-GZver
 
-This is the firmware for LinnStrument, the expressive MIDI controller made by Roger Linn Design,
-together with the tools around it. The firmware runs on the Arduino Due inside the instrument.
-The repository is set up so that anyone can work on it with an AI coding assistant, musicians
-included, not only programmers.
+[简体中文](README_zh-CN.md)
 
-Three ways in
--------------
+**2.4.0-x7** is GZ_Beatz's unofficial LinnStrument firmware, based on Roger Linn Design's [2.4.0 release source](https://github.com/rogerlinndesign/linnstrument-firmware/tree/2.4.0). It brings the GZver performance modes to the 2.4.0 firmware, including its native scale rows and single-channel pressure sources.
 
-1. **Use the browser pages, nothing to install.** The [browser pages](examples/README.md) talk
-   to a LinnStrument over MIDI from Chrome, Edge or Firefox. There's a surface designer that
-   turns the instrument into a custom controller of pads, keys, faders, XY pads and buttons for
-   any DAW, an editor for every setting, and a live view of User Firmware Mode. Just open
-   https://uwyn.com/linnstrument/ in Chrome, Edge or Firefox (Safari has no MIDI for web pages),
-   allow MIDI when the browser asks, open one of the pages and pick the instrument at the top
-   right. [examples/README.md](examples/README.md) describes them, and how to run them from a
-   copy of this repository instead. They work with the current release,
-   2.3.4. The next firmware, 2.4.0, isn't released yet and adds model detection, faster lighting
-   and text. Until then, the connection panel tells you what's waiting for it.
+## Play
 
-2. **Change the firmware without installing anything.** Claude Code on the web edits the
-   firmware on a branch in the cloud. Every push is compiled by GitHub Actions, which attaches
-   the firmware file to the run, and the LinnStrument Updater flashes it while keeping your
-   settings. "On the web, start to finish" in [CONTRIBUTING.md](CONTRIBUTING.md) lists the
-   steps, and the rest of that file has the prompts to start with and tells you what's safe.
+| Feature | Controls and behavior |
+| --- | --- |
+| **3×4 Scalar Layout** | On LinnStrument 200, tap the bottom pad of column 19 in Global Settings. The grid moves by three semitones horizontally and four vertically, with a virtual octave-down offset. Swipes retrigger successive notes of the selected scale. The red feedback marks matching MIDI pitches at the same octave. |
+| **Dynamic Strum** | Turn on Split, then tap **Per-Split Settings → Special → Strum** to cycle Off → Classic → Dynamic → Off. The chosen split is the white strum surface, and the opposite split supplies the silent voicing. The eight rows use a snapshot taken at the start of each strum, with sustain, retrigger and Legato behavior. |
+| **Harpejji Mode** | On LinnStrument 200, tap the bottom pad of column 20 in Global Settings. Turn the instrument with the function buttons nearest you. Pitch rises left to right and bottom to top. Set Played Touch to **SAME** for matching-pitch lights. In One Channel mode, Pitch/X starts temporarily off and can be re-enabled per split. Split-targeted Switch 1/2 assignments address both splits while this layout is enabled. |
 
-3. **Develop on your own computer, with or without an assistant.** Plain development works as it
-   always has. You can open `linnstrument-firmware.ino` in Arduino IDE 2.x and press Verify,
-   after copying its one library (see `CONTRIBUTING.md`), or build from the command line with Go
-   and arduino-cli. A desktop test suite checks the firmware's logic in seconds without an
-   instrument, the Virtual LinnStrument runs the firmware behind a window with a virtual MIDI
-   port, and a pull request brings the change in. An AI assistant in the terminal can drive all
-   of that for you and, when you say so, a connected instrument too. `CONTRIBUTING.md` lists
-   what to install and the workflow, and its "On a Mac, start to finish" lists the steps with an
-   assistant. `CLAUDE.md` is what the assistant reads (other assistants find it through
-   `AGENTS.md`), and it's useful reading for people too.
+The two layout switches are mutually exclusive. An enabled switch is steady white, and a disabled switch pulses blue with Tap Tempo. Normal MIDI performance reports the played pitch. [User Firmware Mode](user_firmware_mode.md) reports the pad's physical row and column in place of musical pitch.
 
-![The surface designer page with a LinnStrument 128 connected](docs/images/surface-designer.png)
+## Install and verify
 
-![The Virtual LinnStrument running the firmware on a Mac](docs/images/virtual-linnstrument.png)
+Use the [installation and hardware checklist](INSTALLATION.md). The panel shows **240-X7** on LinnStrument 200. The 2.4.0-x7 build has passed desktop regression checks and Arduino Due compilation. Real-hardware playability still needs verification, especially on LinnStrument 128, which lacks the two custom layout entry pads.
 
-For the browser pages, the first way in and `examples/README.md` are all you need. To change the
-firmware, start with this file and then read `CONTRIBUTING.md`, which takes half an hour and
-covers the workflow, safety and working with an assistant. After that, read `CLAUDE.md` when you
-want to know how the firmware is built, how it runs and what it must not do.
+Builds and test results are available in [GitHub Actions](https://github.com/gzproduction95-a11y/linnstrument-firmware-GZver/actions). The previous [2.3.4-x7 release](https://github.com/gzproduction95-a11y/linnstrument-firmware-GZver/releases/tag/v2.3.4-x7) and its [documentation](https://github.com/gzproduction95-a11y/linnstrument-firmware-GZver/tree/v2.3.4-x7) remain available.
 
-Building
---------
+The settings format is **v20**. Back up settings, calibration and sequencer projects before flashing. Older firmware needs a pre-upgrade backup to recover those settings. When turning Split off by MIDI during Dynamic Strum, lift your fingers first. A pad held through that change can be picked up as a new normal note.
 
-The sources are an Arduino sketch. They build with Arduino IDE 2.x or with arduino-cli, using
-the Arduino SAM Boards core version 1.6.12 (select the board "Arduino Due (Native USB Port)").
-Other versions of the SAM core are untested and may create unknown build or execution problems.
+## Build and test
 
-To build from the command line, you need Go and arduino-cli installed. After running
-`arduino-cli core install arduino:sam@1.6.12` once, `go run ./tools/linnstrument build` compiles
-the firmware into `build/` and `go run ./tools/linnstrument test` runs the desktop tests in
-`tests/`. The same tool flashes a unit and backs up and restores its settings. `tools/virtual/`
-builds the Virtual LinnStrument. Every push to GitHub is also compiled by GitHub Actions, which
-attaches the resulting `.bin` file, the tool and the Virtual LinnStrument for Apple silicon Macs
-to the workflow run, so you don't have to install anything to get a build.
+Use Go 1.25+, Arduino CLI and Arduino SAM Boards **1.6.12**. Place the checkout in a folder named `linnstrument-firmware` for the Arduino sketch builder. The target is Arduino Due (Native USB Port).
 
-On Apple silicon Macs, the Arduino SAM toolchain is an Intel binary and needs Rosetta installed
-(`softwareupdate --install-rosetta`).
+~~~sh
+arduino-cli core install arduino:sam@1.6.12
+go run ./tools/linnstrument test
+go run ./tools/linnstrument build
+~~~
 
-Flash a `.bin` with the LinnStrument Updater, which keeps your settings. It flashes the `.bin`
-in the folder it sits in, so on a Mac, drag the unzipped app into a folder holding your file.
-Left where it was unzipped, it doesn't see the file. `CONTRIBUTING.md` has the steps and the way
-back. Note that uploading with bossac or the Arduino IDE directly erases all settings and
-calibration.
+See [contributor instructions](CONTRIBUTING.md), [Virtual LinnStrument](tools/virtual/README.md), [MIDI reference](midi.md) and the [changelog](CHANGELOG.md).
 
-Contributing
-------------
+## Credits and license
 
-See `CONTRIBUTING.md` for the branch and pull request workflow, what to install, what's safe and
-what isn't, and how to work on this code with an AI coding assistant.
+Special thanks to Roger Linn and the entire LinnStrument / Roger Linn Design team for creating LinnStrument and making its firmware openly available for modification and experimentation.
 
-Note that customer bug reports or feature requests shouldn't be posted here. Instead, email
-Roger at support@rogerlinndesign.com.
+Mike Gao’s Polyplayground app inspired the 3×4 Scalar Layout. GZ_Beatz maintains this fork. It is independently developed and unsupported by Roger Linn Design. [Apache License 2.0](LICENSE.txt)

@@ -41,12 +41,18 @@ For any questions about this, contact Roger Linn Design at support@rogerlinndesi
 #include "ls_debug.h"
 #include "ls_channelbucket.h"
 #include "ls_midi.h"
+#include "ls_harpejji.h"
 
 
 /******************************************** CONSTANTS ******************************************/
 
 const char* OSVersion = "240";
 const char* OSVersionBuild = ".077";
+const char* GZVersion = "240-X7";
+
+#define STRUM_OFF 0
+#define STRUM_CLASSIC 1
+#define STRUM_DYNAMIC 2
 
 // SPI addresses
 #define SPI_LEDS    10               // Arduino pin for LED control over SPI
@@ -98,6 +104,13 @@ byte NUMROWS = 8;                    // number of touch sensor rows
 #define COLOR_ORANGE   9
 #define COLOR_LIME     10
 #define COLOR_PINK     11
+
+// Global Settings location for the optional 3x4 Scalar Layout. Column 19 is
+// unused by the stock LinnStrument 200 Global Settings surface.
+#define SCALAR_LAYOUT_SETTINGS_COL 19
+#define SCALAR_LAYOUT_SETTINGS_ROW 0
+#define HARPEJJI_LAYOUT_SETTINGS_COL 20
+#define HARPEJJI_LAYOUT_SETTINGS_ROW 0
 
 // Special row offset values, for legacy reasons
 #define ROWOFFSET_NOOVERLAP        0x00
@@ -677,7 +690,7 @@ struct SplitSettings {
   signed char transposeLights;            // transpose lights on display. Range is -12 to +12
   boolean ccFaders;                       // true to activated 8 CC faders for this split, false for regular music performance
   boolean arpeggiator;                    // true when the arpeggiator is on, false if notes should be played directly
-  boolean strum;                          // true when this split strums the touches of the other split
+  byte strum;                             // 0=off, 1=classic, 2=dynamic (x6)
   boolean mpe;                            // true when MPE is active for this split
   boolean sequencer;                      // true when the sequencer of this split is displayed
   SequencerView sequencerView;            // see SequencerView
@@ -723,6 +736,8 @@ struct DeviceSettings {
   short lastLoadedPreset;                         // the last settings preset that was loaded
   short lastLoadedProject;                        // the last sequencer project that was loaded
   byte customLeds[LED_PATTERNS][LED_LAYER_SIZE];  // the custom LEDs that persist across power cycle
+  boolean scalarLayoutEnabled;                   // global 3x4 Scalar Layout switch
+  boolean harpejjiLayoutEnabled;                 // global Harpejji Layout switch
 };
 #define Device config.device
 
@@ -1136,6 +1151,9 @@ inline unsigned short calculatePreferredPressureRange(unsigned short sensorRange
 /********************************************** SETUP ********************************************/
 
 void reset() {
+  if (setupDone) {
+    resetConfiguredDynamicStrumRuntime(getConfiguredDynamicStrumSplit());
+  }
   lastReset = millis();
 
   Global.currentPerSplit = LEFT;
@@ -1183,6 +1201,7 @@ boolean switchPressAtStartup(byte switchRow) {
 
 void activateSleepMode() {
   clearSwitches();
+  stopMidiClockSynchronization(micros());
   clearDisplayImmediately();
   setDisplayMode(displaySleep);
 }

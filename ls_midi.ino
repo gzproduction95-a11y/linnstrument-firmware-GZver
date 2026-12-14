@@ -39,6 +39,7 @@ short midiSysExLength = -1;
 // MIDI Clock State
 const int32_t MIDI_CLOCK_UNIT = 2500000;    // 1000000 ( microsecond) * 60 ( minutes - bpm) / 24 ( frames per beat)
 const int32_t MIDI_CLOCK_MIN_DELTA = 6756;  // maximum 370 BPM (taking a little margin to allow for clock fluctuations)
+const unsigned long MIDI_CLOCK_TIMEOUT = 2000000UL; // fall back after 2 seconds without an external clock
 const byte MIDI_CLOCK_SAMPLES = 6;
 const int32_t FXD4_MIDI_CLOCK_SAMPLES = FXD4_FROM_INT(MIDI_CLOCK_SAMPLES);
 
@@ -55,6 +56,23 @@ byte midiClockMessageCount = 0;                            // the number of MIDI
 byte initialMidiClockMessageCount = 0;                     // the first MIDI clock messages, counted until the minimum number of samples have been received
 boolean receivedSongPositionPointer = false;               // tracks whether a song position pointer message was received before the MIDI clock start
 boolean standaloneMidiClockRunning = false;                // indicates whether the MIDI Clock is sending data in a standalone fashion, without sequencer
+
+void stopMidiClockSynchronization(unsigned long nowMicros) {
+  midiClockStatus = midiClockOff;
+  midiClockMessageCount = 0;
+  lastMidiClockTime = 0;
+  initialMidiClockMessageCount = 0;
+  resetClockAdvancement(nowMicros);
+  clock24PPQ = 0;
+}
+
+void checkMidiClockTimeout(unsigned long nowMicros) {
+  if (midiClockStatus == midiClockOn &&
+      lastMidiClockTime != 0 &&
+      calcTimeDelta(nowMicros, lastMidiClockTime) > MIDI_CLOCK_TIMEOUT) {
+    stopMidiClockSynchronization(nowMicros);
+  }
+}
 
 byte lastRpnMsb = 127;
 byte lastRpnLsb = 127;
@@ -89,6 +107,7 @@ void applyMidiIo() {
 }
 
 void handleMidiInput(unsigned long nowMicros) {
+  checkMidiClockTimeout(nowMicros);
   // handle turning off the MIDI clock led after minimum 30ms
   if (isSyncedToMidiClock() &&
       controlButton != GLOBAL_SETTINGS_ROW &&
@@ -145,11 +164,7 @@ void handleMidiInput(unsigned long nowMicros) {
 
         sequencersTurnOff(false);
 
-        midiClockStatus = midiClockOff;
-        midiClockMessageCount = 0;
-        lastMidiClockTime = 0;
-        initialMidiClockMessageCount = 0;
-        resetClockAdvancement(nowMicros);
+        stopMidiClockSynchronization(nowMicros);
         break;
       case MIDISongPositionPointer:
         midiMessageBytes = 3;
@@ -659,6 +674,9 @@ void receivedNrpn(int parameter, int value, int channel) {
       if (inRange(value, 0, 2)) {
         preResetMidiExpression(split);
         Split[split].midiMode = value;
+        if (Split[split].midiMode == oneChannel) {
+          resetHarpejjiOneChannelX(split);
+        }
         // ensure MPE is turned off
         disableMpe(split);
         updateSplitMidiChannels(split);
@@ -703,7 +721,7 @@ void receivedNrpn(int parameter, int value, int channel) {
     case 20:
       if (inRange(value, 0, 1)) {
         preSendPitchBend(split, 0);
-        Split[split].sendX = value;
+        setEffectiveSendX(split, value);
       }
       break;
     // Split Pitch Quantize
@@ -797,6 +815,9 @@ void receivedNrpn(int parameter, int value, int channel) {
     // Split Special
     case 35:
       if (inRange(value, 0, 4)) {
+        if (Split[split].strum == STRUM_DYNAMIC) {
+          resetConfiguredDynamicStrumRuntime(split);
+        }
         switch (value) {
           case 0:
             Split[split].arpeggiator = false;
@@ -1044,6 +1065,9 @@ void receivedNrpn(int parameter, int value, int channel) {
     // Global Split Active
     case 200:
       if (inRange(value, 0, 1)) {
+        if (Global.splitActive && !value) {
+          resetConfiguredDynamicStrumRuntime(getConfiguredDynamicStrumSplit());
+        }
         Global.splitActive = value;
       }
       break;
@@ -1429,7 +1453,7 @@ void sendNrpnParameter(int parameter, int channel) {
       value = getBendRange(split);
       break;
     case 20:
-      value = Split[split].sendX;
+      value = effectiveSendX(split);
       break;
     case 21:
       value = Split[split].pitchCorrectQuantize;
@@ -1781,7 +1805,7 @@ boolean highlightExactNoteCell(byte split, byte notenum, byte channel) {
 
   byte row = calculateRowPerChannelRow(split, channel);
   if (row < NUMROWS &&                                            // it's not possible to display cells on rows that don't exist
-      (Split[split].lowRowMode == lowRowNormal || row != 0)) {    // it's not possible to display cells on the low row if it's active
+      (!lowRowSpecialBehaviorActive(split) || row != 0)) {         // Harpejji temporarily keeps the low row playable
 
     short col = getNoteNumColumn(split, notenum, row);
     if (col > 0) {
@@ -1818,7 +1842,7 @@ void highlightPossibleNoteCells(byte split, byte notenum) {
   if (isVisibleSequencerForSplit(split)) return;
 
   byte row = 0;
-  if (Split[split].lowRowMode != lowRowNormal) {
+  if (lowRowSpecialBehaviorActive(split)) {
     row = 1;
   }
   for (; row < NUMROWS; ++row) {
@@ -1836,7 +1860,7 @@ boolean resetExactNoteCell(byte split, byte notenum, byte channel) {
 
   byte row = calculateRowPerChannelRow(split, channel);
   if (row < NUMROWS &&                                            // it's not possible to display cells on rows that don't exist
-      (Split[split].lowRowMode == lowRowNormal || row != 0)) {    // it's not possible to display cells on the low row if it's active
+      (!lowRowSpecialBehaviorActive(split) || row != 0)) {         // Harpejji temporarily keeps the low row playable
 
     short col = getNoteNumColumn(split, notenum, row);
     if (col > 0) {
@@ -1854,7 +1878,7 @@ void resetPossibleNoteCells(byte split, byte notenum) {
   if (isVisibleSequencerForSplit(split)) return;
   
   byte row = 0;
-  if (Split[split].lowRowMode != lowRowNormal) {
+  if (lowRowSpecialBehaviorActive(split)) {
     row = 1;
   }
   for (; row < NUMROWS; ++row) {
@@ -1866,6 +1890,10 @@ void resetPossibleNoteCells(byte split, byte notenum) {
 }
 
 short getNoteNumColumn(byte split, byte notenum, byte row) {
+  if (isHarpejjiLayoutActive()) {
+    return getHarpejjiNoteNumColumn(split, notenum, row);
+  }
+
   short col;
   ScaleRows scale;
   if (scaleRowsOf(split, scale)) {

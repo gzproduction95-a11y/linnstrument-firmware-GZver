@@ -399,6 +399,10 @@ void paintNormalDisplay() {
     paintNormalDisplaySplit(RIGHT, divider, NUMCOLS);
   }
 
+  if (Device.scalarLayoutEnabled && displayMode == displayNormal) {
+    refreshScalarLayoutPlayedLeds();
+  }
+
   paintOctaveTransposeLed();
 }
 
@@ -437,6 +441,9 @@ void paintNormalDisplaySplit(byte split, byte leftEdge, byte rightEdge) {
         }
       }
     }
+    else if (isDynamicStrumSplit(split)) {
+      for (byte col = leftEdge; col < rightEdge; ++col) setLed(col, row, COLOR_WHITE, cellOn);
+    }
     else if (isStrummingSplit(split)) {
       for (byte col = leftEdge; col < rightEdge; ++col) {
         paintStrumDisplayCell(split, col, row);
@@ -447,7 +454,7 @@ void paintNormalDisplaySplit(byte split, byte leftEdge, byte rightEdge) {
         paintNormalDisplayCell(split, col, row);
       }
 
-      if (!userFirmwareActive && row == 0 && Split[split].lowRowMode != lowRowNormal) {
+      if (!userFirmwareActive && row == 0 && lowRowSpecialBehaviorActive(split)) {
         if (Split[split].lowRowMode == lowRowBend && Split[split].lowRowBendBehavior == lowRowBendTranspose) {
           paintLowRowTranspose(split);
         }
@@ -570,13 +577,29 @@ void paintNormalDisplayCell(byte split, byte col, byte row) {
   byte colour = COLOR_OFF;
   CellDisplay cellDisplay = cellOff;
 
-  short displayedNote = getNoteNumber(split, col, row) + Split[split].transposeOctave;
-  short actualnote = transposedNote(split, col, row);
+  short displayedNote;
+  short actualnote;
+  if (isHarpejjiPerformanceLayoutActive()) {
+    displayedNote = getHarpejjiLayoutNoteNumber(split, col, row);
+    actualnote = displayedNote;
+  }
+  else if (Device.scalarLayoutEnabled) {
+    displayedNote = getScalarLayoutNoteNumber(split, col, row) + Split[split].transposeOctave;
+    actualnote = displayedNote + Split[split].transposePitch;
+  }
+  else {
+    displayedNote = getNoteNumber(split, col, row) + Split[split].transposeOctave;
+    actualnote = transposedNote(split, col, row);
+  }
 
   // the note is out of MIDI note range, disable it
   if (actualnote < 0 || actualnote > 127) {
     colour = COLOR_OFF;
     cellDisplay = cellOff;
+  }
+  else if (Device.scalarLayoutEnabled) {
+    colour = getScalarLayoutDegreeColor(displayedNote);
+    cellDisplay = colour == COLOR_OFF ? cellOff : cellOn;
   }
   else if (!customLedPatternActive) {
     byte octaveNote = abs(displayedNote % 12);
@@ -601,10 +624,10 @@ void paintNormalDisplayCell(byte split, byte col, byte row) {
   }
 
   // if the low row is anything but normal, set it to the appropriate color
-  if (row == 0 && Split[split].lowRowMode == lowRowBend && Split[split].lowRowBendBehavior == lowRowBendTranspose) {
+  if (row == 0 && lowRowSpecialBehaviorActive(split) && Split[split].lowRowMode == lowRowBend && Split[split].lowRowBendBehavior == lowRowBendTranspose) {
     // do nothing, this is handled in the paintLowRowTranspose method for all situations 
   }
-  else if (row == 0 && Split[split].lowRowMode != lowRowNormal) {
+  else if (row == 0 && lowRowSpecialBehaviorActive(split)) {
     if ((Split[split].lowRowMode == lowRowCCX && Split[split].lowRowCCXBehavior == lowRowCCFader) ||
         (Split[split].lowRowMode == lowRowCCXYZ && Split[split].lowRowCCXYZBehavior == lowRowCCFader)) {
       colour = COLOR_BLACK;
@@ -683,7 +706,7 @@ void paintPerSplitDisplay(byte side) {
   }
 
   // set Pitch/X settings
-  if (Split[side].sendX == true)  {
+  if (effectiveSendX(side))  {
     setLed(8, 7, Split[side].colorMain, cellOn);
   }
 
@@ -788,8 +811,8 @@ void paintPerSplitDisplay(byte side) {
   }
 
   // set strum
-  if (Split[side].strum)  {
-    setLed(14, 5, Split[side].colorMain, cellOn);
+  if (Split[side].strum || isDynamicStrumSplit(side))  {
+    setLed(14, 5, Split[side].strum == STRUM_DYNAMIC ? COLOR_RED : Split[side].colorMain, cellOn);
   }
 
   // set sequencer
@@ -958,7 +981,8 @@ void paintOSVersionDisplay() {
   clearDisplay();
 
   byte color = Split[LEFT].colorMain;
-  smallfont_draw_string(0, 0, OSVersion, color);
+  if (LINNMODEL == 200) condfont_draw_string(0, 0, GZVersion, color);
+  else smallfont_draw_string(0, 0, OSVersion, color);
 }
 
 void paintOSVersionBuildDisplay() {
@@ -1704,6 +1728,19 @@ inline void paintGlobalSettingsFlashTempo(unsigned long now, byte col, byte row)
     // flash the tap tempo cell at the beginning of the beat
     if (flash_on) {
       lightLed(col, row);
+      // Unselected custom-layout switches mirror Tap Tempo as a discovery cue.
+      if (col == 14 && row == 3 &&
+          !Device.scalarLayoutEnabled &&
+          LINNMODEL == 200 &&
+          (displayMode == displayGlobal || displayMode == displayGlobalWithTempo)) {
+        setLed(SCALAR_LAYOUT_SETTINGS_COL, SCALAR_LAYOUT_SETTINGS_ROW, COLOR_BLUE, cellOn);
+      }
+      if (col == 14 && row == 3 &&
+          !Device.harpejjiLayoutEnabled &&
+          LINNMODEL == 200 &&
+          (displayMode == displayGlobal || displayMode == displayGlobalWithTempo)) {
+        setLed(HARPEJJI_LAYOUT_SETTINGS_COL, HARPEJJI_LAYOUT_SETTINGS_ROW, COLOR_BLUE, cellOn);
+      }
       tempoLedOn = now;
     }
 
@@ -1711,6 +1748,18 @@ inline void paintGlobalSettingsFlashTempo(unsigned long now, byte col, byte row)
     if (tempoLedOn != 0 && calcTimeDelta(now, tempoLedOn) > LED_FLASH_DELAY) {
       tempoLedOn = 0;
       clearLed(col, row);
+      if (col == 14 && row == 3 &&
+          !Device.scalarLayoutEnabled &&
+          LINNMODEL == 200 &&
+          (displayMode == displayGlobal || displayMode == displayGlobalWithTempo)) {
+        clearLed(SCALAR_LAYOUT_SETTINGS_COL, SCALAR_LAYOUT_SETTINGS_ROW);
+      }
+      if (col == 14 && row == 3 &&
+          !Device.harpejjiLayoutEnabled &&
+          LINNMODEL == 200 &&
+          (displayMode == displayGlobal || displayMode == displayGlobalWithTempo)) {
+        clearLed(HARPEJJI_LAYOUT_SETTINGS_COL, HARPEJJI_LAYOUT_SETTINGS_ROW);
+      }
     }
   }
 }
@@ -1719,6 +1768,22 @@ inline void paintGlobalSettingsFlashTempo(unsigned long now, byte col, byte row)
 // Paints LEDs with state of all global settings
 void paintGlobalSettingsDisplay() {
   clearDisplay();
+
+  // Dedicated indicator for the device-wide 3x4 Scalar Layout.
+  if (LINNMODEL == 200) {
+    if (Device.scalarLayoutEnabled) {
+      setLed(SCALAR_LAYOUT_SETTINGS_COL,
+             SCALAR_LAYOUT_SETTINGS_ROW,
+             COLOR_WHITE,
+             cellOn);
+    }
+    if (Device.harpejjiLayoutEnabled) {
+      setLed(HARPEJJI_LAYOUT_SETTINGS_COL,
+             HARPEJJI_LAYOUT_SETTINGS_ROW,
+             COLOR_WHITE,
+             cellOn);
+    }
+  }
 
   // This code assumes the velocitySensitivity and pressureSensitivity
   // values are equal to the LED rows.

@@ -300,6 +300,7 @@ void serialRestoreSettings() {
     projectOffset += actual;
   }
 
+  resetConfiguredDynamicStrumRuntime(getConfiguredDynamicStrumSplit());
   boolean settingsApplied = upgradeConfigurationSettings(settingsSize, dueFlashStorage.readAddress(SETTINGS_OFFSET));
 
   // activate the retrieved settings

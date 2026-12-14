@@ -60,7 +60,7 @@ layout_custom_row_offset	ls_handleTouches.ino	      offset = Global.customRowOff
 layout_no_overlap_offsets_each_row_by_the_width	ls_handleTouches.ino	      offset = highCol - lowCol;                      // calculate the row offset based on the width of the split the column belongs to	      offset = highCol - lowCol + 1;
 layout_transpose_lights_shifts_the_whole_layout	ls_handleTouches.ino	  return notenum - Split[split].transposeLights;	  return notenum;
 lowrow_cc_x_sends_the_configured_controller	ls_lowRow.ino	  preSendControlChange(sensorSplit, Split[sensorSplit].ccForLowRow, x, false);	  preSendControlChange(sensorSplit, Split[sensorSplit].ccForLowRow, 0, false);
-lowrow_normal_mode_plays_notes_on_the_bottom_row	ls_lowRow.ino	  if (Split[sensorSplit].lowRowMode == lowRowNormal) return false;	  if (false) return false;
+lowrow_normal_mode_plays_notes_on_the_bottom_row	ls_lowRow.ino	  if (!lowRowSpecialBehaviorActive(sensorSplit)) return false;	  if (false) return false;
 lowrow_transpose_hides_the_note_lights_under_it	ls_displayModes.ino	    setLed(col, row, COLOR_BLACK, cellOn, LED_LAYER_LOWROW);	    setLed(col, row, COLOR_BLACK, cellOff, LED_LAYER_LOWROW);
 midi_messages_keep_their_order	ls_midi.ino	      Serial.write(outMsgBuffer, outMsgIndex);	      Serial.write(outMsgBuffer, 1);
 notes_row_offset_changes_the_layout	ls_handleTouches.ino	    return lowest + (row * offset);	    return lowest + (row * 5);
@@ -73,8 +73,24 @@ phantom_needs_a_complete_rectangle	ls_handleTouches.ino	        if (rowsInColsTo
 phantom_fourth_corner_of_three_sounding_notes_does_not_sound	ls_handleTouches.ino	      if (isPhantomTouchIndividual() || isPhantomTouchContextual()) {	      if (false) {
 playing_moving_a_finger_sends_pitch_bend	ls_handleTouches.ino	        int pitch = valueX;	        int pitch = -valueX;
 serial_command_without_handshake_is_ignored	ls_serial.ino	  if (waitingForCommands) {	  if (true) {
-upgrade_copies_the_current_version_as_is	ls_extstorage.ino	      case 18:\n        if (confSize == sizeof(Configuration)) {	      case 18:\n        if (false) {
-settings_defaults	ls_settings.ino	  Device.version = 18;	  Device.version = 19;
+upgrade_copies_the_current_version_as_is	ls_extstorage.ino	      case 20:\n        if (confSize == sizeof(Configuration)) {	      case 20:\n        if (false) {
+settings_defaults	ls_settings.ino	  Device.version = 20;	  Device.version = 21;
+gzver_custom_geometry_ignores_native_scale_rows	ls_handleTouches.ino	short scaleRowsPitchX(short valueX) {\n  if (isHarpejjiLayoutActive() ||\n      (Device.scalarLayoutEnabled && displayMode == displayNormal)) {\n    return valueX;\n  }	short scaleRowsPitchX(short valueX) {
+gzver_clock_recovers_after_silence_and_sleep	ls_midi.ino	  checkMidiClockTimeout(nowMicros);	  (void)nowMicros;
+gzver_upgrade_preserves_native_scale_and_pressure_settings	ls_extstorage.ino	          copyConfigurationFunction = &copyConfigurationV18;	          copyConfigurationFunction = NULL;
+gzver_upgrade_preserves_published_x7_layout_and_strum	ls_extstorage.ino	          copyConfigurationFunction = &copyConfigurationV19GZ;	          copyConfigurationFunction = NULL;
+gzver_dynamic_strum_keeps_a_voicing_until_gesture_ends	ls_dynamicStrum.ino	  if (oldStrum==0 && dynamicStrumTouchCount>0) {	  if (dynamicStrumTouchCount>0) {
+gzver_dynamic_strum_split_off_releases_notes_and_touch_bits	ls_dynamicStrum.ino	      cellTouched(col, row, untouchedCell);	      cell(col, row).touched = untouchedCell;
+gzver_layout_entries_follow_tempo_and_are_mutually_exclusive	ls_displayModes.ino	        setLed(HARPEJJI_LAYOUT_SETTINGS_COL, HARPEJJI_LAYOUT_SETTINGS_ROW, COLOR_BLUE, cellOn);	        clearLed(HARPEJJI_LAYOUT_SETTINGS_COL, HARPEJJI_LAYOUT_SETTINGS_ROW);
+gzver_harpejji_bends_and_panel_switches_preserve_saved_settings	ls_harpejji.h	  return harpejjiEnabled && isSwitchButton && !globalSingleAction;	  return false;
+gzver_scalar_and_harpejji_light_the_same_pitch_only	ls_midi.ino	    return getHarpejjiNoteNumColumn(split, notenum, row);	    return -1;
+gzver_scalar_swipe_retriggers_each_crossed_scale_step	ls_scalarLayout.ino	  for (byte step = 0; step < steps; ++step) {	  for (byte step = 0; step < 1; ++step) {
+gzver_dynamic_strum_legato_holds_until_next_valid_strike	ls_dynamicStrum.ino	      dynamicNotesRetainedByLegato = true;	      releaseAllSoundingDynamicNotes();
+gzver_strum_settings_short_press_cycles_and_paints_modes	ls_dynamicStrum.ino	  if (mode == STRUM_CLASSIC) return STRUM_DYNAMIC;	  if (mode == STRUM_CLASSIC) return STRUM_OFF;
+gzver_upgrade_distinguishes_the_older_scalar_version_18	ls_extstorage.ino	          copyConfigurationFunction = &copyConfigurationV18GZ;	          copyConfigurationFunction = NULL;
+gzver_harpejji_layout_stays_visible_during_split_preview	ls_harpejji.h	  return harpejjiEnabled && (normalDisplay || splitPointDisplay);	  return harpejjiEnabled && normalDisplay;
+gzver_restores_x7_over_the_updater_serial_protocol	ls_extstorage.ino	  t->device = s->device;	  t->device.calibrated = false;
+gzver_user_firmware_note_off_survives_configured_dynamic_strum	ls_handleTouches.ino	  else if (sensorCol > 0 && !userFirmwareActive && !controlModeActive &&	  else if (sensorCol > 0 &&
 settings_sensor_prescale_default_per_model	ls_settings.ino	    Device.sensorSensitivityZ = LINNMODEL == 128 ? DEFAULT_SENSOR_SENSITIVITY_Z_128 : DEFAULT_SENSOR_SENSITIVITY_Z;	    Device.sensorSensitivityZ = DEFAULT_SENSOR_SENSITIVITY_Z;
 settings_sensor_prescale_default_per_model	ls_sensor.ino	  Device.sensorSensitivityZ = DEFAULT_SENSOR_SENSITIVITY_Z;	  Device.sensorSensitivityZ = DEFAULT_SENSOR_SENSITIVITY_Z_128;
 settings_second_store_keeps_the_newest_copy	ls_settings.ino	  dueFlashStorage.write(SETTINGS_OFFSET, marker);	  dueFlashStorage.write(SETTINGS_OFFSET, 0);

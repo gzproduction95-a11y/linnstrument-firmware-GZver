@@ -320,6 +320,7 @@ void applyPresetSettings() {
 }
 
 void applyConfiguration() {
+  normalizeCustomLayoutMode();
   applyPresetSettings();
   applySequencerSettings();
   loadCustomLedLayer(getActiveCustomLedPattern());
@@ -333,9 +334,14 @@ void applySystemState() {
 void loadSettingsFromPreset(byte p) {
   Device.lastLoadedPreset = p;
 
+  resetConfiguredDynamicStrumRuntime(getConfiguredDynamicStrumSplit());
+
   memcpy(&Global, &config.preset[p].global, sizeof(GlobalSettings));
   memcpy(&Split[LEFT], &config.preset[p].split[LEFT], sizeof(SplitSettings));
   memcpy(&Split[RIGHT], &config.preset[p].split[RIGHT], sizeof(SplitSettings));
+
+  resetHarpejjiOneChannelX(LEFT);
+  resetHarpejjiOneChannelX(RIGHT);
 
   applyPresetSettings();
 }
@@ -349,7 +355,7 @@ void storeSettingsToPreset(byte p) {
 // The first time after new code is loaded into the Linnstrument, this sets the initial defaults of all settings.
 // On subsequent startups, these values are overwritten by loading the settings stored in flash.
 void initializeDeviceSettings() {
-  Device.version = 18;
+  Device.version = 20;
   Device.serialMode = false;
   Device.sleepAnimationActive = false;
   Device.sleepActive = false;
@@ -362,6 +368,8 @@ void initializeDeviceSettings() {
   Device.midiThrough = false;
   Device.lastLoadedPreset = -1;
   Device.lastLoadedProject = -1;
+  Device.scalarLayoutEnabled = false;
+  Device.harpejjiLayoutEnabled = false;
   Global.splitActive = false;
 
   initializeAudienceMessages();
@@ -998,6 +1006,9 @@ void handleControlButtonRelease() {
           storeSettings();
         }
         else {
+          if (Global.splitActive && getConfiguredDynamicStrumSplit() != 255) {
+            resetConfiguredDynamicStrumRuntime(getConfiguredDynamicStrumSplit());
+          }
           Global.splitActive = !Global.splitActive;
         }
         setLed(0, SPLIT_ROW, globalColor, Global.splitActive ? cellOn : cellOff);
@@ -1217,8 +1228,11 @@ void applyTimbreCC74(byte split) {
 }
 
 void handlePerSplitSettingNewTouch() {
-  // start tracking the touch duration to be able to enable hold functionality
+  // Strum mode is resolved once, on release, as a short-press cycle.
   sensorCell->lastTouch = millis();
+  if (sensorCol == 14 && sensorRow == 5) {
+    return;
+  }
 
   switch (sensorCol) {
     // MIDI mode settings
@@ -1230,6 +1244,9 @@ void handlePerSplitSettingNewTouch() {
           preResetMidiExpression(Global.currentPerSplit);
 
           Split[Global.currentPerSplit].midiMode = 7 - sensorRow;    // values are 0, 1, 2
+          if (Split[Global.currentPerSplit].midiMode == oneChannel) {
+            resetHarpejjiOneChannelX(Global.currentPerSplit);
+          }
           if (sensorRow != 6) {
             setSplitMpeMode(Global.currentPerSplit, false);
           }
@@ -1292,7 +1309,7 @@ void handlePerSplitSettingNewTouch() {
       switch (sensorRow) {
         case 7:
           preSendPitchBend(Global.currentPerSplit, 0);
-          Split[Global.currentPerSplit].sendX = !Split[Global.currentPerSplit].sendX;
+          toggleEffectiveSendX(Global.currentPerSplit);
           break;
         case 6:
           Split[Global.currentPerSplit].pitchCorrectQuantize = !Split[Global.currentPerSplit].pitchCorrectQuantize;
@@ -1430,6 +1447,9 @@ void handlePerSplitSettingNewTouch() {
         case 7:
           Split[Global.currentPerSplit].arpeggiator = !Split[Global.currentPerSplit].arpeggiator;
           if (Split[Global.currentPerSplit].arpeggiator) {
+            if (Split[Global.currentPerSplit].strum == STRUM_DYNAMIC) {
+              resetConfiguredDynamicStrumRuntime(Global.currentPerSplit);
+            }
             Split[Global.currentPerSplit].strum = false;
             Split[Global.currentPerSplit].ccFaders = false;
             setSplitSequencerEnabled(Global.currentPerSplit, false);
@@ -1440,18 +1460,13 @@ void handlePerSplitSettingNewTouch() {
           // handled in release
           break;
         case 5:
-          Split[Global.currentPerSplit].strum = !Split[Global.currentPerSplit].strum;
-          if (Split[Global.currentPerSplit].strum) {
-            Split[RIGHT - Global.currentPerSplit].strum = false; // there can only be one strum split
-            Split[Global.currentPerSplit].arpeggiator = false;
-            Split[Global.currentPerSplit].ccFaders = false;
-            setSplitSequencerEnabled(Global.currentPerSplit, false);
-          }
+          // Strum mode is resolved once on release as a three-state cycle.
           break;
         case 4:
           setSplitSequencerEnabled(Global.currentPerSplit, !Split[Global.currentPerSplit].sequencer);
           Global.splitActive = false;
           if (Split[Global.currentPerSplit].sequencer) {
+            resetConfiguredDynamicStrumRuntime(getConfiguredDynamicStrumSplit());
             Split[Global.currentPerSplit].strum = false;
             Split[Global.currentPerSplit].arpeggiator = false;
             Split[Global.currentPerSplit].ccFaders = false;
@@ -1548,6 +1563,10 @@ void handlePerSplitSettingNewTouch() {
 }
 
 void handlePerSplitSettingHold() {
+  if (sensorCol == 14 && sensorRow == 5) {
+    // No long-press action for Strum; wait for the release handler.
+    return;
+  }
   if (isCellPastEditHoldWait()) {
     sensorCell->lastTouch = 0;
 
@@ -1753,11 +1772,21 @@ void handlePerSplitSettingRelease() {
 
     case 14:
       switch (sensorRow) {
+        case 5:
+          if (sensorCell->lastTouch != 0 &&
+              calcTimeDelta(millis(), sensorCell->lastTouch) <= EDIT_MODE_HOLD_DELAY) {
+            setDynamicStrumMode(Global.currentPerSplit,
+                                dynamicShortPressMode(Global.currentPerSplit));
+          }
+          break;
         case 6:
           if (ensureCellBeforeHoldWait(getCCFadersColor(Global.currentPerSplit),
                                        Split[Global.currentPerSplit].ccFaders ? cellOn : cellOff)) {
             Split[Global.currentPerSplit].ccFaders = !Split[Global.currentPerSplit].ccFaders;
             if (Split[Global.currentPerSplit].ccFaders) {
+              if (Split[Global.currentPerSplit].strum == STRUM_DYNAMIC) {
+                resetConfiguredDynamicStrumRuntime(Global.currentPerSplit);
+              }
               Split[Global.currentPerSplit].arpeggiator = false;
               Split[Global.currentPerSplit].strum = false;
               setSplitSequencerEnabled(Global.currentPerSplit, false);
@@ -2469,6 +2498,11 @@ void handleTempoNewTouch() {
 void changeUserFirmwareMode(boolean active) {
   if (userFirmwareActive == active) return;
 
+  // Switching the system operating mode interrupts normal performance. Clear
+  // any Dynamic Strum runtime notes and touches before changing the mode while
+  // retaining the configured Dynamic setting for the next normal session.
+  resetConfiguredDynamicStrumRuntime(getConfiguredDynamicStrumSplit());
+
   userFirmwareActive = active;
 
   stopMidiTextScroll();
@@ -2526,6 +2560,42 @@ void handleGlobalSettingNewTouch() {
 
   // start tracking the touch duration to be able to enable hold functionality
   sensorCell->lastTouch = millis();
+
+  // Toggle the device-wide 3x4 Scalar Layout from its dedicated cell on the
+  // Global Settings surface. This is intentionally outside every stock
+  // control group on LinnStrument 200.
+  if (LINNMODEL == 200 &&
+      sensorCol == HARPEJJI_LAYOUT_SETTINGS_COL &&
+      sensorRow == HARPEJJI_LAYOUT_SETTINGS_ROW) {
+    boolean nextHarpejjiState = !Device.harpejjiLayoutEnabled;
+    if (userFirmwareActive) {
+      changeUserFirmwareMode(false);
+      setDisplayMode(displayGlobal);
+    }
+    setCustomLayoutMode(nextHarpejjiState ? HARPEJJI_LAYOUT_HARPEJJI : HARPEJJI_LAYOUT_NORMAL);
+    updateDisplay();
+    return;
+  }
+
+  if (LINNMODEL == 200 &&
+      sensorCol == SCALAR_LAYOUT_SETTINGS_COL &&
+      sensorRow == SCALAR_LAYOUT_SETTINGS_ROW) {
+    // If User Firmware Mode was entered accidentally, this dedicated custom
+    // control is also a safe recovery path. Exit that mode first, then apply
+    // the requested Scalar Layout state while returning to Global Settings.
+    // Stock controls and NRPN 245 semantics remain unchanged.
+    boolean nextScalarState = !Device.scalarLayoutEnabled;
+    if (userFirmwareActive) {
+      changeUserFirmwareMode(false);
+      setCustomLayoutMode(nextScalarState ? HARPEJJI_LAYOUT_SCALAR_3X4 : HARPEJJI_LAYOUT_NORMAL);
+      setDisplayMode(displayGlobal);
+    }
+    else {
+      setCustomLayoutMode(nextScalarState ? HARPEJJI_LAYOUT_SCALAR_3X4 : HARPEJJI_LAYOUT_NORMAL);
+    }
+    updateDisplay();
+    return;
+  }
 
   // select the Velocity Sensitivity
   switch (sensorCol) {
